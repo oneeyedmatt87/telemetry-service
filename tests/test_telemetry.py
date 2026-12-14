@@ -340,7 +340,7 @@ def test_invalid_query_and_path_parameters(client, path):
     assert client.get(f"/telemetry{path}").status_code == 422
 
 
-def test_sample_loads_once_and_restores_even_an_empty_snapshot(monkeypatch, tmp_path):
+def test_sample_loads_when_snapshot_is_missing_or_empty(monkeypatch, tmp_path):
     sample_path = tmp_path / "sample.jsonl"
     latest = datetime(2020, 4, 1, tzinfo=UTC)
     span = timedelta(days=91)
@@ -366,7 +366,8 @@ def test_sample_loads_once_and_restores_even_an_empty_snapshot(monkeypatch, tmp_
         assert client.delete("/telemetry/bulk?all=true").json() == {"deleted": 2}
 
     with TestClient(app) as client:
-        assert client.get("/telemetry").json() == []
+        # An empty snapshot is repopulated from the configured sample.
+        assert len(client.get("/telemetry").json()) == 2
 
 
 def test_snapshot_saves_on_shutdown_and_restores_on_startup(monkeypatch, tmp_path):

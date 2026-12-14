@@ -28,6 +28,7 @@ NOT_FOUND = {404: {"description": "Telemetry entry not found"}}
 
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
+    # Each process gets its own in-memory store, so deployments must use one Uvicorn worker.
     store = TelemetryStore(getenv("TELEMETRY_SNAPSHOT_PATH"), getenv("TELEMETRY_SAMPLE_PATH"))
     app.state.telemetry_store = store
     try:

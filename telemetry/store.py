@@ -11,6 +11,7 @@ from threading import Lock
 from telemetry.models import Telemetry, TelemetryCreate, TelemetryPage
 
 
+# SQL identifiers cannot be bound as values, so dashboard sorting uses these allowlists.
 ORDER_COLUMNS = {"timestamp": "timestamp", "altitude": "altitude", "velocity": "velocity"}
 ORDER_DIRECTIONS = {"ascending": "ASC", "descending": "DESC"}
 INSERT_TELEMETRY = """
@@ -65,7 +66,9 @@ class TelemetryStore:
                     CREATE INDEX IF NOT EXISTS telemetry_velocity_idx ON telemetry (velocity);
                     """
                 )
-            if sample_path and not has_snapshot:
+            # Keep restored telemetry authoritative; use the sample only to populate an empty database.
+            has_telemetry = self.connection.execute("SELECT EXISTS (SELECT 1 FROM telemetry)").fetchone()[0]
+            if sample_path and not has_telemetry:
                 self._load_sample(Path(sample_path))
         except (OSError, OverflowError, ValueError, sqlite3.Error):
             self.connection.close()
@@ -81,6 +84,7 @@ class TelemetryStore:
             self.create_many(entry.model_copy(update={"timestamp": entry.timestamp + offset}) for entry in entries)
 
     def close(self) -> None:
+        # Persist only on graceful shutdown; writes during runtime remain in memory.
         with self.lock:
             try:
                 if self.snapshot_path is not None:
@@ -139,6 +143,7 @@ class TelemetryStore:
         order = ORDER_DIRECTIONS[direction]
         with self.lock:
             connection = self.connection
+            # The ID watermark hides later inserts from these pages; deletions still take effect.
             latest_id = connection.execute("SELECT coalesce(max(id), 0) FROM telemetry").fetchone()[0]
             snapshot = latest_id if as_of_id is None else min(as_of_id, latest_id)
             snapshot_where = "1" if snapshot == latest_id else "id <= ?"

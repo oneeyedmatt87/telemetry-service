@@ -38,7 +38,7 @@ def generated_readings(
     span = interval * elapsed_ticks if span_days is None else timedelta(days=span_days)
     start = datetime.now(UTC).replace(microsecond=0) - span
 
-    # Each tick can contain one reading from each satellite.
+    # Emit at most one reading per SCID per tick; different SCIDs may share the timestamp.
     for tick, offset in enumerate(range(0, count, readings_per_tick)):
         elapsed = interval * tick if span_days is None else span * tick / elapsed_ticks
         timestamp = start + elapsed

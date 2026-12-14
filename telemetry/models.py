@@ -7,7 +7,8 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, Field, StringConstrai
 NonEmptyText = Annotated[str, StringConstraints(strict=True, strip_whitespace=True, min_length=1)]
 PositiveNumber = Annotated[float, Field(strict=True, gt=0, allow_inf_nan=False)]
 
-# The pattern requires a timezone and limits syntax. fromisoformat checks the date and time.
+# Require an offset so each timestamp identifies an instant, then normalize it to UTC.
+# The pattern limits supported syntax; fromisoformat checks the calendar date and time.
 TIMESTAMP_PATTERN = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}[Tt][0-9]{2}:[0-9]{2}"
     r"(?::[0-9]{2}(?:[.,][0-9]{1,6})?)?"
@@ -19,6 +20,7 @@ class TelemetryFields(BaseModel):
     satelliteId: NonEmptyText
     altitude: PositiveNumber
     velocity: PositiveNumber
+    # Keep status open-ended so new health states do not require an API change.
     status: NonEmptyText
 
 

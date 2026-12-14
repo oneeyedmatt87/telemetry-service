@@ -1,10 +1,44 @@
 # Satellite Telemetry API
 
-FastAPI validates incoming readings and stores them in an in-memory SQLite database. Run one worker so every request uses the same database. By default each startup begins with an empty database.
+FastAPI validates incoming readings and stores them in an in-memory SQLite database. The Compose setup is the primary way to run the dashboard and API together. The API can also restore a snapshot or load an optional sample at startup.
 
-## Quick start
+## Run with Docker Compose
 
-With Python 3.12 or newer installed, run this from the project root.
+Docker Compose is the recommended way to run the dashboard and API together. Install Docker with the Compose plugin, then place the `telemetry-ui` and `telemetry-service` checkouts next to each other:
+
+```text
+projects/
+  telemetry-ui/
+  telemetry-service/
+```
+
+From this repository, start the stack:
+
+```sh
+cd ../telemetry-ui
+docker compose up --build
+```
+
+Open the [dashboard](http://127.0.0.1:8080) or [API docs](http://127.0.0.1:8080/api/docs). Press Ctrl+C to stop the foreground stack cleanly, or run `docker compose stop` from `telemetry-ui`. The API uses an in-memory SQLite database with one worker while running and saves a snapshot to the Compose data volume on graceful shutdown. A new volume starts empty; an existing snapshot is restored on startup. Compose uses the sibling `telemetry-service` checkout by default. If yours is elsewhere, set `TELEMETRY_SERVICE_DIR` in `telemetry-ui/.env`. Set `DASHBOARD_PORT` there to change the dashboard port.
+
+On Linux, if Docker reports permission denied for `/var/run/docker.sock`, configure Docker access for your user using the [Docker Engine post-installation guidance](https://docs.docker.com/engine/install/linux-postinstall/). The sample helper also needs the current user to run Docker commands.
+
+### Generate and load a Compose sample
+
+From `telemetry-ui`, run:
+
+```sh
+./scripts/generate-sample.sh
+docker compose up --build
+```
+
+The helper creates or reuses a JSONL file with 80,000 readings from eight satellites over 91 days in the Compose data volume. It creates or updates `.env` with `TELEMETRY_SAMPLE_PATH`. At startup, the API loads that sample if the restored snapshot contains no telemetry; a snapshot with records takes precedence. The sample timestamps are shifted so the latest reading lands at startup. Stop the stack cleanly to save the loaded records in the snapshot.
+
+If the stack is already running, restart it after generating the file so Compose passes the updated `.env` value to the API. The sample loads only when the saved snapshot is empty.
+
+## Run the API locally without Docker
+
+With Python 3.12 or newer installed, run this from the project root:
 
 ```sh
 python3 scripts/run_local.py
@@ -23,7 +57,7 @@ curl 'http://127.0.0.1:8000/telemetry?limit=5'
 
 The seed command adds 25 readings. You can also run `GET /telemetry` from Swagger UI.
 
-### Manual setup on macOS and Linux
+### Manual setup
 
 ```sh
 python3 -m venv .venv
@@ -34,7 +68,7 @@ python -m uvicorn telemetry.main:app --workers 1
 
 ### Save and restore an optional snapshot
 
-Set `TELEMETRY_SNAPSHOT_PATH` to restore a SQLite snapshot at startup and save a new one after a graceful shutdown. Relative paths are resolved from the directory where you start the app. A missing snapshot starts an empty session.
+Set `TELEMETRY_SNAPSHOT_PATH` to restore a SQLite snapshot at startup and save a new one after a graceful shutdown. Relative paths are resolved from the directory where you start the app. Without a snapshot or configured sample, startup begins with an empty database.
 
 ```sh
 TELEMETRY_SNAPSHOT_PATH=data/mission-a.snapshot.db python3 scripts/run_local.py
@@ -166,47 +200,16 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-## Run the dashboard and API with Docker Compose
-
-Install Docker with the Compose plugin. Put `telemetry-ui` and `telemetry-service` next to each other. From their parent folder, run the following commands.
-
-```sh
-cd telemetry-ui
-docker compose up --build
-```
-
-Open the [dashboard](http://127.0.0.1:8080) or [API docs](http://127.0.0.1:8080/api/docs). Compose builds the API directly from this checkout. If it lives elsewhere, set `TELEMETRY_SERVICE_DIR` to its path in a `.env` file in `telemetry-ui`. Set `DASHBOARD_PORT=8081` in the same file if port 8080 is in use.
-
-On Linux, use `sudo docker compose up --build` if your user needs elevated access to the Docker socket. Use the same prefix for subsequent Compose commands.
-
-A new Compose volume starts empty. A clean shutdown saves a SQLite snapshot, which the API restores on later starts.
-
-### Generate an optional Compose sample
-
-Run the generator from `telemetry-ui`.
-
-```sh
-docker compose run --build --rm generate-sample
-```
-
-This writes 80,000 readings from eight satellites over 91 days to `/data/store/telemetry-80k.jsonl` inside the Compose data volume. To load it on a startup without a snapshot, add the following to `telemetry-ui/.env` and start the stack.
-
-```dotenv
-TELEMETRY_SAMPLE_PATH=/data/store/telemetry-80k.jsonl
-```
-
-The API shifts the sample timestamps so the most recent reading lands at startup. An existing snapshot takes precedence. The generator exits with an error if the output path already exists.
-
 ## Run the API by itself with Docker
 
 ```sh
 docker build -t satellite-telemetry .
-docker run --rm -p 127.0.0.1:8000:8000 satellite-telemetry
+docker run --rm --name telemetry-api -p 127.0.0.1:8000:8000 satellite-telemetry
 ```
 
-Use the POST example above and follow its `Location` header with a GET to check that the container retains the reading across requests.
+This standalone command starts without a snapshot, so data is lost when the container is removed. Use the Compose setup above for the persistent named-volume snapshot. For a snapshot with a standalone container, set `TELEMETRY_SNAPSHOT_PATH` and mount a volume at the same path.
 
-Run `python -m scripts.seed_demo` inside the container to add 12 recent readings to an empty database.
+To add 12 recent readings to the running standalone container, open a second terminal and run `docker exec telemetry-api python -m scripts.seed_demo`.
 
 To save a snapshot across container replacements, set its path on a named volume and reuse the volume on startup.
 
