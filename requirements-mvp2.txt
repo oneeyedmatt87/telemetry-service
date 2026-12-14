@@ -1,0 +1,5 @@
+-r requirements.txt
+apache-iotdb==2.0.11
+pika==1.3.2
+argon2-cffi>=23.1,<26
+itsdangerous>=2.2,<3
