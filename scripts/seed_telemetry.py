@@ -26,21 +26,28 @@ from telemetry import MAX_BULK_READINGS
 DEFAULT_WORKERS = 100
 
 
-def generated_readings(count: int) -> Iterator[dict[str, object]]:
-    second = timedelta(seconds=1)
-    satellites_per_second = len(MOCK_SATELLITE_IDS)
-    elapsed_seconds = (count - 1) // satellites_per_second
-    timestamp = datetime.now(UTC).replace(microsecond=0) - second * elapsed_seconds
+def generated_readings(
+    count: int, *, interval_seconds: int = 1, satellite_ids: tuple[str, ...] = MOCK_SATELLITE_IDS,
+    one_per_tick: bool = False, span_days: int | None = None,
+) -> Iterator[dict[str, object]]:
+    interval = timedelta(seconds=interval_seconds)
+    readings_per_tick = 1 if one_per_tick else len(satellite_ids)
+    elapsed_ticks = (count - 1) // readings_per_tick
+    if span_days is not None and elapsed_ticks < 1:
+        raise ValueError("--span-days requires at least two generated timestamps")
+    span = interval * elapsed_ticks if span_days is None else timedelta(days=span_days)
+    start = datetime.now(UTC).replace(microsecond=0) - span
 
     # Each tick can contain one reading from each satellite.
-    for offset in range(0, count, satellites_per_second):
-        batch_size = min(satellites_per_second, count - offset)
-        for satellite_id in random.sample(MOCK_SATELLITE_IDS, batch_size):
+    for tick, offset in enumerate(range(0, count, readings_per_tick)):
+        elapsed = interval * tick if span_days is None else span * tick / elapsed_ticks
+        timestamp = start + elapsed
+        batch_size = min(readings_per_tick, count - offset)
+        for satellite_id in random.sample(satellite_ids, batch_size):
             yield mock_reading(timestamp, satellite_id=satellite_id)
-        timestamp += second
 
 
-def generate_file(path: Path, count: int) -> None:
+def generate_file(path: Path, count: int, readings: Iterator[dict[str, object]]) -> None:
     if path.exists() or path.is_symlink():
         raise FileExistsError(f"{path} already exists")
 
@@ -48,7 +55,7 @@ def generate_file(path: Path, count: int) -> None:
     with TemporaryDirectory(dir=path.parent) as staging:
         draft = Path(staging) / path.name
         with draft.open("w", encoding="utf-8") as output:
-            for reading in generated_readings(count):
+            for reading in readings:
                 output.write(json.dumps(reading) + "\n")
         path.hardlink_to(draft)
     print(f"Wrote {count:,} readings to {path}.")
@@ -131,6 +138,11 @@ def main() -> int:
     files.add_argument("--input", type=Path, help="import a JSONL file using concurrent POSTs")
     parser.add_argument("--base-url", type=telemetry_url, default=DEFAULT_BASE_URL)
     parser.add_argument("--count", type=positive_int, help="readings to generate (default: 100)")
+    cadence = parser.add_mutually_exclusive_group()
+    cadence.add_argument("--interval-seconds", type=positive_int, help="seconds between generated timestamps (default: 1)")
+    cadence.add_argument("--span-days", type=positive_int, help="spread generated timestamps evenly across this many days")
+    parser.add_argument("--satellites", type=positive_int, help="number of mock spacecraft IDs (default: 8)")
+    parser.add_argument("--one-per-tick", action="store_true", help="emit one reading per timestamp across all spacecraft IDs")
     parser.add_argument("--batch-size", type=positive_int,
                         help=f"use bulk POSTs with up to {MAX_BULK_READINGS:,} readings per request")
     parser.add_argument("--workers", type=positive_int,
@@ -146,6 +158,8 @@ def main() -> int:
     if args.input is not None:
         if args.count is not None:
             parser.error("--count applies when generating readings")
+        if args.interval_seconds is not None or args.span_days is not None or args.satellites is not None or args.one_per_tick:
+            parser.error("cadence and satellite options apply when generating readings")
         try:
             with args.input.open(encoding="utf-8") as source:
                 return upload_readings(args.base_url, read_file(source), workers, "Line", args.batch_size)
@@ -153,14 +167,20 @@ def main() -> int:
             parser.exit(1, f"Could not read {args.input}. {error}\n")
 
     count = args.count if args.count is not None else 100
+    satellite_ids = (MOCK_SATELLITE_IDS if args.satellites is None
+                     else tuple(f"SAT-{number:02d}" for number in range(1, args.satellites + 1)))
+    readings = generated_readings(
+        count, interval_seconds=args.interval_seconds or 1, satellite_ids=satellite_ids,
+        one_per_tick=args.one_per_tick, span_days=args.span_days,
+    )
     if args.output is not None:
         try:
-            generate_file(args.output, count)
-        except (OSError, OverflowError) as error:
+            generate_file(args.output, count, readings)
+        except (OSError, OverflowError, ValueError) as error:
             parser.exit(1, f"Could not write {args.output}. {error}\n")
         return 0
     return upload_readings(
-        args.base_url, enumerate(generated_readings(count), 1), workers, "Reading", args.batch_size
+        args.base_url, enumerate(readings, 1), workers, "Reading", args.batch_size
     )
 
 

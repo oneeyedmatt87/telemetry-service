@@ -1,4 +1,6 @@
+import json
 import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -19,6 +21,7 @@ READING = {
 @pytest.fixture
 def client(monkeypatch):
     monkeypatch.delenv("TELEMETRY_SNAPSHOT_PATH", raising=False)
+    monkeypatch.delenv("TELEMETRY_SAMPLE_PATH", raising=False)
     with TestClient(app) as test_client:
         yield test_client
 
@@ -335,6 +338,35 @@ def test_overflowing_json_number(client):
 def test_invalid_query_and_path_parameters(client, path):
     # Invalid pagination, status filters, and reading IDs produce a 422.
     assert client.get(f"/telemetry{path}").status_code == 422
+
+
+def test_sample_loads_once_and_restores_even_an_empty_snapshot(monkeypatch, tmp_path):
+    sample_path = tmp_path / "sample.jsonl"
+    latest = datetime(2020, 4, 1, tzinfo=UTC)
+    span = timedelta(days=91)
+    sample_path.write_text(
+        "".join(
+            json.dumps({**READING, "timestamp": timestamp.isoformat()}) + "\n"
+            for timestamp in (latest - span, latest)
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("TELEMETRY_SAMPLE_PATH", str(sample_path))
+    monkeypatch.setenv("TELEMETRY_SNAPSHOT_PATH", str(tmp_path / "stored.db"))
+
+    with TestClient(app) as client:
+        records = client.get("/telemetry").json()
+        assert len(records) == 2
+        first, last = (datetime.fromisoformat(record["timestamp"]) for record in records)
+        assert last - first == span
+        assert timedelta(0) <= datetime.now(UTC) - last < timedelta(seconds=10)
+
+    with TestClient(app) as client:
+        assert client.get("/telemetry").json() == records
+        assert client.delete("/telemetry/bulk?all=true").json() == {"deleted": 2}
+
+    with TestClient(app) as client:
+        assert client.get("/telemetry").json() == []
 
 
 def test_snapshot_saves_on_shutdown_and_restores_on_startup(monkeypatch, tmp_path):

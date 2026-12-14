@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import sqlite3
+from collections.abc import Iterable
 from contextlib import closing
+from datetime import UTC, datetime
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Lock
@@ -22,7 +24,7 @@ def _reading_values(entry: TelemetryCreate) -> tuple[str, str, float, float, str
 
 
 class TelemetryStore:
-    def __init__(self, snapshot_path: str | None = None) -> None:
+    def __init__(self, snapshot_path: str | None = None, sample_path: str | None = None) -> None:
         self.snapshot_path = Path(snapshot_path).expanduser().resolve() if snapshot_path else None
         # Request threads share this connection and use the lock to serialize access.
         self.connection = sqlite3.connect(":memory:", check_same_thread=False)
@@ -30,7 +32,8 @@ class TelemetryStore:
         self.connection.create_function("telemetry_lower", 1, str.lower, deterministic=True)
         self.lock = Lock()
         try:
-            if self.snapshot_path is not None and self.snapshot_path.exists():
+            has_snapshot = self.snapshot_path is not None and self.snapshot_path.exists()
+            if has_snapshot:
                 uri = self.snapshot_path.as_uri() + "?mode=ro"
                 with closing(sqlite3.connect(uri, uri=True)) as snapshot:
                     # Restore before schema setup so the in-memory database starts with the saved IDs.
@@ -62,9 +65,20 @@ class TelemetryStore:
                     CREATE INDEX IF NOT EXISTS telemetry_velocity_idx ON telemetry (velocity);
                     """
                 )
-        except (OSError, sqlite3.Error):
+            if sample_path and not has_snapshot:
+                self._load_sample(Path(sample_path))
+        except (OSError, OverflowError, ValueError, sqlite3.Error):
             self.connection.close()
             raise
+
+    def _load_sample(self, path: Path) -> None:
+        with path.open("rb") as source:
+            entries = [TelemetryCreate.model_validate_json(line) for line in source if line.strip()]
+        if entries:
+            # Shift the whole dataset so it stays visible in the dashboard's most recent window.
+            latest = max(entry.timestamp for entry in entries)
+            offset = datetime.now(UTC).replace(microsecond=0) - latest
+            self.create_many(entry.model_copy(update={"timestamp": entry.timestamp + offset}) for entry in entries)
 
     def close(self) -> None:
         with self.lock:
@@ -89,7 +103,7 @@ class TelemetryStore:
             result = self.connection.execute(INSERT_TELEMETRY, _reading_values(entry))
             return Telemetry(id=result.lastrowid, **entry.model_dump())
 
-    def create_many(self, entries: list[TelemetryCreate]) -> None:
+    def create_many(self, entries: Iterable[TelemetryCreate]) -> None:
         values = [_reading_values(entry) for entry in entries]
         with self.lock, self.connection:
             self.connection.executemany(INSERT_TELEMETRY, values)

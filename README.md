@@ -132,6 +132,19 @@ python -m scripts.seed_telemetry --input telemetry.jsonl --batch-size 5000
 
 The file contains one JSON reading per line. Readings for the same SCID have UTC timestamps at least one second apart. Different SCIDs can share a timestamp. With `--batch-size`, the importer uses `POST /telemetry/bulk` and defaults to one request in flight. Omit the option to send one POST per reading with up to 100 requests in flight. Use `--workers` to tune concurrency. If a request fails, the importer reports the affected line or line range, stops submitting requests, and lets requests already in flight finish.
 
+Use `--interval-seconds 5` for one timestamp every five seconds. By default, each complete tick emits one reading for each of eight mock spacecraft. Use `--satellites` to change the spacecraft count or `--one-per-tick` to emit one reading across the fleet per timestamp. `--count` is the total number of output rows.
+
+### Emulate one month of telemetry
+
+For a 30-day dataset at 0.1 Hz per satellite, use eight satellites with one reading each every ten seconds. The command writes 2,073,600 readings, about 255 MB.
+
+```sh
+python3 -m scripts.seed_telemetry --output telemetry-30d-8scids.jsonl --count 2073600 --satellites 8 --interval-seconds 10
+python3 -m scripts.seed_telemetry --input telemetry-30d-8scids.jsonl --base-url http://127.0.0.1:8080/api --batch-size 5000
+```
+
+The first command generates the file offline. Run the second when the Compose stack is running to append the readings to its API. For a standalone API at port 8000, omit `--base-url`.
+
 With the API running, you can generate and upload readings directly using the same per-SCID timestamp spacing.
 
 ```sh
@@ -153,9 +166,38 @@ python -m pip install -r requirements-dev.txt
 python -m pytest -q
 ```
 
-## Run with Docker
+## Run the dashboard and API with Docker Compose
 
-To run the API with the Vue dashboard, place this checkout beside `telemetry-ui` and run `docker compose up --build` from `telemetry-ui`. Compose builds this Dockerfile directly.
+Install Docker with the Compose plugin. Put `telemetry-ui` and `telemetry-service` next to each other. From their parent folder, run the following commands.
+
+```sh
+cd telemetry-ui
+docker compose up --build
+```
+
+Open the [dashboard](http://127.0.0.1:8080) or [API docs](http://127.0.0.1:8080/api/docs). Compose builds the API directly from this checkout. If it lives elsewhere, set `TELEMETRY_SERVICE_DIR` to its path in a `.env` file in `telemetry-ui`. Set `DASHBOARD_PORT=8081` in the same file if port 8080 is in use.
+
+On Linux, use `sudo docker compose up --build` if your user needs elevated access to the Docker socket. Use the same prefix for subsequent Compose commands.
+
+A new Compose volume starts empty. A clean shutdown saves a SQLite snapshot, which the API restores on later starts.
+
+### Generate an optional Compose sample
+
+Run the generator from `telemetry-ui`.
+
+```sh
+docker compose run --build --rm generate-sample
+```
+
+This writes 80,000 readings from eight satellites over 91 days to `/data/store/telemetry-80k.jsonl` inside the Compose data volume. To load it on a startup without a snapshot, add the following to `telemetry-ui/.env` and start the stack.
+
+```dotenv
+TELEMETRY_SAMPLE_PATH=/data/store/telemetry-80k.jsonl
+```
+
+The API shifts the sample timestamps so the most recent reading lands at startup. An existing snapshot takes precedence. The generator exits with an error if the output path already exists.
+
+## Run the API by itself with Docker
 
 ```sh
 docker build -t satellite-telemetry .
