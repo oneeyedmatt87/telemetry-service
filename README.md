@@ -155,12 +155,16 @@ python -m pytest -q
 
 ## Run with Docker
 
+GitHub Actions tests and publishes a versioned image to `ghcr.io/oneeyedmatt87/telemetry-service` when a `vMAJOR.MINOR.PATCH` tag is pushed. The dashboard's Compose file selects that tag. Pulling the private package requires a GitHub account with package read access. [GitHub Container Registry documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+
 ```sh
 docker build -t satellite-telemetry .
 docker run --rm -p 127.0.0.1:8000:8000 satellite-telemetry
 ```
 
 Use the POST example above and follow its `Location` header with a GET to check that the container retains the reading across requests.
+
+Run `python -m scripts.seed_demo` inside the container to add 12 recent readings to an empty database.
 
 To save a snapshot across container replacements, set its path on a named volume and reuse the volume on startup.
 

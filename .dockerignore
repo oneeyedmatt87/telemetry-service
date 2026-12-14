@@ -3,3 +3,7 @@
 **/__pycache__/
 .pytest_cache/
 data/
+.env*
+*.jsonl
+HANDOFF.md
+tests/
