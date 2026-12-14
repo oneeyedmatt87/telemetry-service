@@ -155,7 +155,7 @@ python -m pytest -q
 
 ## Run with Docker
 
-GitHub Actions tests and publishes a versioned image to `ghcr.io/oneeyedmatt87/telemetry-service` when a `vMAJOR.MINOR.PATCH` tag is pushed. The dashboard's Compose file selects that tag. Pulling the private package requires a GitHub account with package read access. [GitHub Container Registry documentation](https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry)
+To run the API with the Vue dashboard, place this checkout beside `telemetry-ui` and run `docker compose up --build` from `telemetry-ui`. Compose builds this Dockerfile directly.
 
 ```sh
 docker build -t satellite-telemetry .
