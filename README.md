@@ -1,6 +1,6 @@
 # Satellite Telemetry API
 
-FastAPI validates incoming readings and stores them in an in-memory SQLite database. The Compose setup is the primary way to run the dashboard and API together. The API can also restore a snapshot or load an optional sample at startup.
+FastAPI validates incoming readings and stores them in an in-memory SQLite database. Use Docker Compose to run the API with the [Satellite Telemetry Dashboard](https://github.com/oneeyedmatt87/telemetry-ui). The API can also restore a snapshot or load an optional sample at startup.
 
 ## Run with Docker Compose
 
@@ -25,7 +25,7 @@ On Linux, if Docker reports permission denied for `/var/run/docker.sock`, config
 
 ### Generate and load a Compose sample
 
-From `telemetry-ui`, run:
+The sample helper requires `python3` on the host to update `.env`. From `telemetry-ui`, run:
 
 ```sh
 ./scripts/generate-sample.sh
@@ -34,7 +34,7 @@ docker compose up --build
 
 The helper creates or reuses a JSONL file with 80,000 readings from eight satellites over 91 days in the Compose data volume. It creates or updates `.env` with `TELEMETRY_SAMPLE_PATH`. At startup, the API loads that sample if the restored snapshot contains no telemetry; a snapshot with records takes precedence. The sample timestamps are shifted so the latest reading lands at startup. Stop the stack cleanly to save the loaded records in the snapshot.
 
-If the stack is already running, restart it after generating the file so Compose passes the updated `.env` value to the API. The sample loads only when the saved snapshot is empty.
+If the stack is already running, run `docker compose up -d --build` from `telemetry-ui` after generating the sample. Compose recreates the API container when its environment changes so it receives the updated `.env` value. The sample loads only when the saved snapshot is empty.
 
 ## Run the API locally without Docker
 
@@ -90,7 +90,7 @@ If you used the former `TELEMETRY_DB_PATH` setting, shut down the old server cle
 | `GET /telemetry/{id}` | Returns the reading or `404` if the ID is missing. |
 | `DELETE /telemetry/{id}` | Returns `204` with an empty body, or `404` if the ID is missing. |
 
-All five POST fields are required. `satelliteId` and `status` are trimmed and must contain text. `status` accepts any nonempty string. `altitude` and `velocity` must be finite, positive JSON numbers. The API stores them in the units supplied by the client.
+All five POST fields are required. `satelliteId` and `status` are trimmed and must contain text. `status` accepts any nonempty string. `altitude` and `velocity` must be finite, positive JSON numbers. Send altitude in kilometers and velocity in kilometers per second for display in the dashboard. The API stores the supplied numbers without unit conversion.
 
 Timestamps use a calendar date and a `T`-separated time with minutes, optional seconds, and up to six fractional digits. An explicit offset such as `-07:00` or `Z` makes the instant unambiguous. The API stores and returns timestamps in UTC with `Z` so clients get a consistent representation. Invalid requests return `422` with error details identifying the affected fields.
 
@@ -153,6 +153,32 @@ curl 'http://127.0.0.1:8000/telemetry?satelliteId=SAT-01&status=healthy&limit=20
 
 The dashboard endpoint accepts repeatable `satelliteId` and `status` parameters and an optional case-insensitive satellite ID substring in `satellite`. Pass `start` and `end` as ISO 8601 timestamps with a UTC offset to set inclusive time bounds. Sort by `timestamp`, `altitude`, or `velocity` with `direction=ascending` or `descending`. The default is the newest 50 records. Send the response's `asOfId` with later requests in the same browsing session so that new readings do not shift page boundaries.
 
+## Run tests
+
+```sh
+python -m pip install -r requirements-dev.txt
+python -m pytest -q
+```
+
+## Run the API by itself with Docker
+
+```sh
+docker build -t satellite-telemetry .
+docker run --rm --name telemetry-api -p 127.0.0.1:8000:8000 satellite-telemetry
+```
+
+This standalone command starts without a snapshot, so data is lost when the container is removed. Use the Compose setup above for the persistent named-volume snapshot. For a snapshot with a standalone container, set `TELEMETRY_SNAPSHOT_PATH` and mount a volume at the same path.
+
+To add 12 recent readings to the running standalone container, open a second terminal and run `docker exec telemetry-api python -m scripts.seed_demo`.
+
+To save a snapshot across container replacements, set its path on a named volume and reuse the volume on startup.
+
+```sh
+docker run --rm -p 127.0.0.1:8000:8000 \
+  -e TELEMETRY_SNAPSHOT_PATH=/data/telemetry.snapshot.db \
+  --mount type=volume,source=satellite-telemetry-data,target=/data satellite-telemetry
+```
+
 ## Generate mock telemetry
 
 Run these commands from the project root. Mock readings use `healthy`, `warning`, or `critical` status.
@@ -192,29 +218,3 @@ python -m scripts.stress_telemetry --duration 30 --scid-rate SAT-01=60 --scid-ra
 ```
 
 Each `--scid-rate SCID=HZ` caps that spacecraft's request rate. `--rate 50` is shorthand for `--scid-rate SAT-01=50`. Use `--workers` to set the shared maximum number of in-flight requests (default 16). The script reports progress every five seconds and gives per-SCID results at the end. It exits with a nonzero status if any scheduled reading was skipped or failed. Both scripts accept `--base-url` to select the API address.
-
-## Run tests
-
-```sh
-python -m pip install -r requirements-dev.txt
-python -m pytest -q
-```
-
-## Run the API by itself with Docker
-
-```sh
-docker build -t satellite-telemetry .
-docker run --rm --name telemetry-api -p 127.0.0.1:8000:8000 satellite-telemetry
-```
-
-This standalone command starts without a snapshot, so data is lost when the container is removed. Use the Compose setup above for the persistent named-volume snapshot. For a snapshot with a standalone container, set `TELEMETRY_SNAPSHOT_PATH` and mount a volume at the same path.
-
-To add 12 recent readings to the running standalone container, open a second terminal and run `docker exec telemetry-api python -m scripts.seed_demo`.
-
-To save a snapshot across container replacements, set its path on a named volume and reuse the volume on startup.
-
-```sh
-docker run --rm -p 127.0.0.1:8000:8000 \
-  -e TELEMETRY_SNAPSHOT_PATH=/data/telemetry.snapshot.db \
-  --mount type=volume,source=satellite-telemetry-data,target=/data satellite-telemetry
-```
